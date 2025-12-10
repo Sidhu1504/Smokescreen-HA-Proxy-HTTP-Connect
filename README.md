@@ -1,216 +1,302 @@
-# Smokescreen [![Test](https://github.com/stripe/smokescreen/workflows/Test/badge.svg?branch=master&event=push)](https://github.com/stripe/smokescreen/actions?query=workflow%3ATest+branch%3Amaster) [![Coverage Status](https://coveralls.io/repos/github/stripe/smokescreen/badge.svg?branch=master)](https://coveralls.io/github/stripe/smokescreen?branch=master)
+# Smokescreen HA Proxy – Secure HTTP CONNECT Gateway
 
-Smokescreen is a HTTP CONNECT proxy. It proxies most traffic from Stripe to the
-external world (e.g., webhooks).
+🚀 **Smokescreen HA Proxy** is a secure, high-performance **HTTP CONNECT proxy** designed to control and protect outbound traffic using **strict ACL (Access Control List) policies**.  
+This project is a **custom fork and enhancement** of Stripe’s Smokescreen with additional deployment and configuration improvements.
 
-Smokescreen restricts which URLs it connects to:
-- It uses a pre-configured hostname ACL to only allow requests addressed to certain allow-listed hostnames, 
-to ensure that no malicious code is attempting to make requests to unexpected services.
-- It also resolves each domain name that is requested, and ensures that it is a publicly routable 
-IP address and not an internal IP address. This prevents a class of attacks where, for instance, 
-our own webhooks infrastructure is used to scan Stripe’s internal network. Smokescreen 
-can also be further configured to allow or deny specific IP addresses or ranges.
+It is used to:
+- Securely control outbound internet access
+- Prevent internal IP and SSRF attacks
+- Enforce hostname-based egress policies
+- Centralize and audit outbound traffic
+- Support production-grade proxying with rate-limiting & monitoring
 
-Smokescreen also allows us to centralize egress from Stripe, allowing us to give
-financial partners stable egress IP addresses and abstracting away the details
-of which Stripe service is making the request.
+---
 
-In typical usage, clients contact Smokescreen over mTLS. Upon receiving a
-connection, Smokescreen authenticates the client's certificate against a
-configurable set of CAs and CRLs, extracts the client's identity, and checks
-the client's requested CONNECT destination against a configurable per-client
-ACL.
+## 🔐 Why Smokescreen Is Needed
 
-By default, Smokescreen will identify clients by the "common name" in the TLS
-certificate they present, if any. The client identification function can also
-be easily replaced; more on this in the usage section.
+Without an egress proxy:
+- Any compromised service can access **internal networks**
+- Malicious code can call **unknown external APIs**
+- No control over which domains can be contacted
 
-## Dependencies
+**Smokescreen solves this by acting as a security gatekeeper.**
 
-Smokescreen uses [go modules][mod] to manage dependencies. The
-linked page contains documentation, but some useful commands are reproduced
-below:
+---
 
-- **Adding a dependency**: `go build` `go test` `go mod tidy` will automatically fetch the latest version of any new dependencies. Running `go mod vendor` will vendor the dependency.
-- **Updating a dependency**: `go get dep@v1.1.1` or `go get dep@commit-hash` will bring in specific versions of a dependency. The updated dependency should be vendored using `go mod vendor`.
+## 🧠 How Smokescreen Works (Simple Explanation)
 
-Smokescreen uses a [custom fork](https://github.com/stripe/goproxy) of goproxy to allow us to support context passing and setting granular timeouts on proxy connections.
+1. Client sends an **HTTP CONNECT** request to Smokescreen  
+2. Smokescreen:
+   - Validates the **hostname using ACL**
+   - Resolves DNS and checks if IP is **public or private**
+   - Applies **IP allow/deny rules**
+   - Applies **rate limits**
+3. If everything is valid → ✅ Traffic is allowed  
+4. If anything violates policy → ❌ Request is blocked
 
-Generally, Smokescreen will only support the two most recent Go versions. See
-[the test configuration](.github/workflows/test.yml) for details.
+---
 
-[mod]: https://github.com/golang/go/wiki/Modules
+## ✅ Key Features
 
-## Usage
+- 🔒 Hostname-based ACL enforcement
+- 🌐 Public vs Private IP protection
+- 🚦 Rate limiting & concurrency control
+- 📊 Prometheus metrics support
+- 🛡️ Prevents SSRF & data exfiltration
+- ⚙️ Fully configurable via YAML & CLI
+- 🔍 DNS resolution control
+- 📈 Stats & socket monitoring
 
-### CLI
+---
 
-Here are the options you can give Smokescreen:
+## 🧩 ACL File Explanation
 
-```
-   --help                                      Show this help text.
-   --config-file FILE                          Load configuration from FILE.  Command line options override values in the file.
-   --listen-ip IP                              Listen on interface with address IP.
-                                                 This argument is ignored when running under Einhorn. (default: any)
-   --listen-port PORT                          Listen on port PORT.
-                                                 This argument is ignored when running under Einhorn. (default: 4750)
-   --timeout DURATION                          Time out after DURATION when connecting. (default: 10s)
-   --proxy-protocol                            Enable PROXY protocol support.
-   --deny-range RANGE                          Add RANGE(in CIDR notation) to list of blocked IP ranges.  Repeatable.
-   --allow-range RANGE                         Add RANGE (in CIDR notation) to list of allowed IP ranges.  Repeatable.
-   --deny-address value                        Add IP[:PORT] to list of blocked IPs.  Repeatable.
-   --allow-address value                       Add IP[:PORT] to list of allowed IPs.  Repeatable.
-   --egress-acl-file FILE                      Validate egress traffic against FILE
-   --expose-prometheus-metrics                 Exposes metrics via a Prometheus scrapable endpoint.
-   --prometheus-endpoint ENDPOINT              Specify endpoint to host Prometheus metrics on. (default: "/metrics")
-                                                 Requires `--expose-prometheus-metrics` to be set.
-   --prometheus-port PORT                      Specify port to host Prometheus metrics on. (default "9810")
-                                                 Requires `--expose-prometheus-metrics` to be set.
-   --resolver-address ADDRESS                  Make DNS requests to ADDRESS (IP:port).  Repeatable.
-   --statsd-address ADDRESS                    Send metrics to statsd at ADDRESS (IP:port). (default: "127.0.0.1:8200")
-   --tls-server-bundle-file FILE               Authenticate to clients using key and certs from FILE
-   --tls-client-ca-file FILE                   Validate client certificates using Certificate Authority from FILE
-   --tls-crl-file FILE                         Verify validity of client certificates against Certificate Revocation List from FILE
-   --additional-error-message-on-deny MESSAGE  Display MESSAGE in the HTTP response if proxying request is denied
-   --disable-acl-policy-action POLICY ACTION   Disable usage of a POLICY ACTION such as "open" in the egress ACL
-   --stats-socket-dir DIR                      Enable connection tracking. Will expose one UDS in DIR going by the name of "track-{pid}.sock".
-                                                 This should be an absolute path with all symlinks, if any, resolved.
-   --stats-socket-file-mode FILE_MODE          Set the filemode to FILE_MODE on the statistics socket (default: "700")
-   --max-concurrent-requests value             Maximum simultaneous requests. 0 = unlimited (default: 0)
-   --max-request-rate value                    Maximum requests per second. 0 = unlimited (default: 0)
-   --max-request-burst value                   Maximum burst capacity. Must be > max-request-rate when specified.
-                                                 Omit to use default (2x max-request-rate).
-   --dns-timeout DURATION                      Maximum time to wait for DNS resolution (default: 5s)
-   --version, -v                               print the version
-```
+### Example ACL File
 
-### Client Identification
-
-In order to override how Smokescreen identifies its clients, you must:
-
-- Create a new go project
-- Import Smokescreen
-- Create a Smokescreen configuration using cmd.NewConfiguration
-- Replace `smokescreen.Config.RoleFromRequest` with your own `func(request *http.Request) (string, error)`
-- Call smokescreen.StartWithConfig
-- Build your new project and use the resulting executable through its CLI
-
-Here is a fictional example that would split a client certificate's `OrganizationalUnit` on commas and use the first particle as the service name.
-
-```go
-package main
-
-import (...)
-
-func main() {
-	// Here is an opportunity to pass your logger
-	conf, err := cmd.NewConfiguration(nil, nil)
-	if err != nil {
-		log.Fatal(err)
-	}
-	if conf == nil {
-		os.Exit(1)
-	}
-
-	conf.RoleFromRequest = func(request *http.Request) (string, error) {
-		fail := func(err error) (string, error) { return "", err }
-
-		subject := request.TLS.PeerCertificates[0].Subject
-		if len(subject.OrganizationalUnit) == 0 {
-			fail(fmt.Errorf("warn: Provided cert has no 'OrganizationalUnit'. Can't extract service role."))
-		}
-		return strings.SplitN(subject.OrganizationalUnit[0], ".", 2)[0], nil
-	}
-
-	smokescreen.StartWithConfig(conf, nil)
-}
-```
-### IP Filtering
-
-To control the routing of requests to specific IP addresses or IP blocks, use the `deny-address`, `allow-address`, `deny-range`, and `allow-range` options in the config. 
-
-### Rate Limiting
-
-Smokescreen supports rate and concurrency limiting to protect against overload:
-
-| Option | Description |
-| ------ | ----------- |
-| `max-concurrent-requests` | Limits simultaneous in-flight requests. Excess requests receive `503 Service Unavailable`. |
-| `max-request-rate` | Limits requests per second using a token bucket algorithm. Excess requests receive `429 Too Many Requests`. |
-| `max-request-burst` | Sets token bucket capacity. Must be greater than `max-request-rate`. Defaults to 2x the rate if omitted. |
-
-**Example (CLI):**
-```bash
-smokescreen --max-concurrent-requests=100 --max-request-rate=50
-```
-
-**Example (YAML):**
 ```yaml
-max_concurrent_requests: 100
-max_request_rate: 50
-max_request_burst: 150  # optional, defaults to 2x rate
+version: v1
+
+services: []
+
+default:
+  project: internet
+  action: enforce
+  allowed_domains:
+    - google.com
+    - www.google.com
+    - api.github.com
+
+global_deny_list: []
+
+global_allow_list: []
+````
+
+### ✅ What This Means
+
+| Field               | Meaning                                     |
+| ------------------- | ------------------------------------------- |
+| `version: v1`       | ACL format version                          |
+| `services: []`      | No per-service role-based rules defined     |
+| `default`           | Rule applied to all clients                 |
+| `project: internet` | Logical project name                        |
+| `action: enforce`   | **STRICT MODE** – Only allowed domains work |
+| `allowed_domains`   | Only these domains are allowed              |
+| `global_deny_list`  | Globally blocked domains                    |
+| `global_allow_list` | Always-allowed domains                      |
+
+### 🔎 Result of This Config
+
+* ✅ `google.com` → Allowed
+* ✅ `api.github.com` → Allowed
+* ❌ `facebook.com` → Blocked
+* ❌ Any **internal/private IP** → Blocked
+
+---
+
+## 🛠️ Build & Installation
+
+### ✅ 1. Install Go
+
+```bash
+sudo apt install golang -y
+go version
 ```
 
-### Hostname ACLs
+---
 
-A hostname ACL can be described in a YAML formatted file. The ACL, at its top-level, contains a list of services as well as a default behavior.
+### ✅ 2. Clone Your Repository
 
-Three policies are supported:
+```bash
+git clone https://github.com/Sidhu1504/Smokescreen-HA-Proxy-HTTP-Connect.git
+cd Smokescreen-HA-Proxy-HTTP-Connect
+```
 
-| Policy  | Behavior                                                                                                       |
-| ------- | -------------------------------------------------------------------------------------------------------------- |
-| Open    | Allows all traffic for this service                                                                            |
-| Report  | Allows all traffic for this service and warns if client accesses a remote host which is not in the list        |
-| Enforce | Only allows traffic to remote hosts provided in the list. Will warn and deny if remote host is not in the list |
+---
 
-> :warning: **The ACL is only applied to hostnames *as they appear in the request*!** If you want to allow or deny traffic based on the destination IP address *after DNS resolution*, you should be using the config options instead (see the `IP Filtering` section above).
+### ✅ 3. Build Binary
 
-A host can be specified with or without a globbing prefix. The host (without the globbing prefix) must be in Punycode to prevent ambiguity.
+```bash
+go build -o smokescreen
+```
 
-| host                | valid   |
-| ------------------- | ------- |
-| `example.com`       | yes     |
-| `*.example.com`     | yes     |
-| `api.*.example.com` | no      |
-| `*example.com`      | no      |
-| `ex*ample.com`      | no      |
-| `éxämple.com`       | no      |
-| `example.*`         | hell no |
+---
 
-[Here](https://github.com/stripe/smokescreen/blob/master/pkg/smokescreen/acl/v1/testdata/sample_config.yaml) is a sample ACL.
+## 🚀 Run Smokescreen (Production Example)
 
-#### Global Hostname Allow/Deny Lists
+```bash
+sudo ./smokescreen \
+  --listen-ip 0.0.0.0 \
+  --listen-port 4750 \
+  --egress-acl-file /etc/smokescreen.acl \
+  --unsafe-allow-private-ranges
+```
 
-Optionally, you may specify a global allow list and a global deny list for hostnames in your ACL config.
+---
 
-These lists override the policy, but do not override the `allowed_domains` list for each role.
+## 🌐 Test Using CURL
 
-For example, specifying `example.com` in your global_allow_list will allow traffic for that domain on that role, even if that role is set to `enforce` and does not specify `example.com` in its allowed domains.
+```bash
+curl -x http://127.0.0.1:4750 https://www.google.com
+```
 
-Similarly, specifying `malicious.com` in your global_deny_list will deny traffic for that domain on a role, even if that role is set to `report` or `open`.
-However, if the host specifies `malicious.com` in its `allowed_domains`, traffic to `malicious.com` will be allowed on that role, regardless of policy.
+✅ Allowed domain → Works
+❌ Blocked domain → Denied
 
-> :warning: **The global_deny_list will only block specific *hostnames*, not entire *destinations*.** For example, if `malicious.com` is in the global_deny_list but the IP address that it resolves to is not, roles with an `open` policy will still be able to access the destination by using its IP address directly. For this reason, **we recommend using allowlists instead of denylists** whenever it is possible to do so, and **blocking IP addresses via config options, not the ACL** (see the `IP Filtering` section above).
+---
 
-If a domain matches both the `global_allow_list` and the `global_deny_list`, the `global_deny_list` behavior takes priority.
+## 🚦 Rate Limiting Example
 
-[Here](https://github.com/stripe/smokescreen/blob/master/pkg/smokescreen/acl/v1/testdata/sample_config_with_global.yaml) is a sample ACL specifying these options.
+```bash
+./smokescreen --max-concurrent-requests=100 --max-request-rate=50
+```
 
-# Development and Testing
+---
 
-See [Development.md](Development.md)
+## 📊 Enable Prometheus Metrics
 
-# Contributors
+```bash
+./smokescreen \
+  --expose-prometheus-metrics \
+  --prometheus-port 9810
+```
 
-- Aditya Mukerjee
-- Andreas Fuchs
-- Andrew Dunham
-- Andrew Metcalf
-- Aniket Joshi
-- Ben Ransford
-- Carl Jackson
-- Craig Shannon
-- Evan Broder
-- Marc-André Tremblay
-- Ryan Koppenhaver
-- Harold Simpson
+Access:
+
+```
+http://localhost:9810/metrics
+```
+
+---
+
+## 🔍 Security Benefits
+
+* ✅ Prevents SSRF attacks
+* ✅ Stops internal IP scanning
+* ✅ Prevents hidden data leaks
+* ✅ Centralized egress security
+* ✅ Fully auditable outbound traffic
+
+---
+
+## 🧪 Development & Testing
+
+```bash
+go test ./...
+```
+
+---
+
+# ✅ **SYSTEMD SERVICE FILE (Production Ready)**
+
+Create this file:
+
+```bash
+sudo nano /etc/systemd/system/smokescreen.service
+````
+
+### 📄 `smokescreen.service`
+
+```ini
+[Unit]
+Description=Smokescreen HA Proxy Service
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/smokescreen
+ExecStart=/opt/smokescreen/smokescreen \
+  --listen-ip 0.0.0.0 \
+  --listen-port 4750 \
+  --egress-acl-file /etc/smokescreen.acl \
+  --unsafe-allow-private-ranges
+
+Restart=always
+RestartSec=5
+LimitNOFILE=100000
+
+[Install]
+WantedBy=multi-user.target
+```
+
+---
+
+## ✅ Enable & Start Service
+
+After creating the systemd service file, reload systemd and start Smokescreen:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable smokescreen
+sudo systemctl start smokescreen
+sudo systemctl status smokescreen
+````
+
+If everything is configured correctly, your Smokescreen proxy should now be:
+
+* ✅ Running as a background service
+* ✅ Automatically starting on system boot
+* ✅ Ready to securely control outbound traffic
+
+---
+
+## 🧪 Health Check (Optional but Recommended)
+
+Test if the proxy is working:
+
+```bash
+curl -x http://127.0.0.1:4750 https://www.google.com
+```
+
+✅ If it loads → Smokescreen is working
+❌ If blocked → Check ACL or logs
+
+Check logs:
+
+```bash
+journalctl -u smokescreen -f
+```
+
+---
+
+## 🤝 Contributing
+
+This is a personal fork with custom production enhancements.
+If you’d like to improve it:
+
+1. Fork the repository
+2. Create a feature branch
+3. Commit your changes
+4. Open a Pull Request
+
+---
+
+## ⭐ Support & Feedback
+
+If this project helped you, consider:
+
+* Giving it a ⭐ on GitHub
+* Sharing feedback or improvements
+* Reporting issues via GitHub Issues
+
+---
+
+## 🧑‍💻 Maintainer
+
+This project is **independently maintained and customized** by:
+
+**Sidhant Bote**
+🔗 GitHub: [https://github.com/Sidhu1504](https://github.com/Sidhu1504)
+
+This is a **fork with custom production changes**, not the original Stripe-maintained version.
+
+---
+
+## 📜 License
+
+This project is licensed under the **Apache 2.0 License**.
+You are free to use, modify, and distribute it under the license terms.
+
+---
+
+🚀 **Happy Secure Proxying with Smokescreen HA Proxy!**
