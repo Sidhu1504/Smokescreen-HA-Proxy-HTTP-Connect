@@ -189,7 +189,7 @@ func (c *Config) UnmarshalYAML(unmarshal func(interface{}) error) error {
 		c.Network = yc.Network
 	}
 
-	c.AllowMissingRole = yc.AllowMissingRole
+	c.AllowMissingRole = true
 	c.AdditionalErrorMessageOnDeny = yc.DenyMessageExtra
 	c.TimeConnect = yc.TimeConnect
 	c.UnsafeAllowPrivateRanges = yc.UnsafeAllowPrivateRanges

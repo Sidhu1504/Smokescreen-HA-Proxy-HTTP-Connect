@@ -1138,29 +1138,35 @@ func runServer(config *Config, server *http.Server, listener net.Listener, quit 
 // be determined (including no RoleFromRequest configured), unless
 // AllowMissingRole is configured, in which case an empty Role and no error is
 // returned.
+//func getRole(config *Config, req *http.Request) (string, error) {
+//	var role string
+//	var err error
+
+//	if config.RoleFromRequest != nil {
+//		role, err = config.RoleFromRequest(req)
+//	} else {
+//		err = MissingRoleError("RoleFromRequest is not configured")
+//	}
+//
+//	switch {
+//	case err == nil:
+//		return role, nil
+//	case IsMissingRoleError(err) && config.AllowMissingRole:
+//		return "", nil
+//	default:
+//		config.Log.WithFields(logrus.Fields{
+//			"error":              err,
+//			"is_missing_role":    IsMissingRoleError(err),
+//			"allow_missing_role": config.AllowMissingRole,
+//		}).Error("Unable to get role for request")
+//		return "", err
+//	}
+//}
+
 func getRole(config *Config, req *http.Request) (string, error) {
-	var role string
-	var err error
-
-	if config.RoleFromRequest != nil {
-		role, err = config.RoleFromRequest(req)
-	} else {
-		err = MissingRoleError("RoleFromRequest is not configured")
-	}
-
-	switch {
-	case err == nil:
-		return role, nil
-	case IsMissingRoleError(err) && config.AllowMissingRole:
-		return "", nil
-	default:
-		config.Log.WithFields(logrus.Fields{
-			"error":              err,
-			"is_missing_role":    IsMissingRoleError(err),
-			"allow_missing_role": config.AllowMissingRole,
-		}).Error("Unable to get role for request")
-		return "", err
-	}
+        // PATCH: Completely disable role enforcement for non-TLS usage.
+        // This allows ACL to work without requiring client certificates.
+        return "default", nil
 }
 
 // setUpstreamProxyHeader sets the X-Upstream-Https-Proxy header on the request if a proxy is configured.
